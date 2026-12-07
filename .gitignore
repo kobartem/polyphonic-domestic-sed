@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Audio, Dataset Archives & Serialized Artifacts (Excluded)
+/data/
+/models/
+/case_study_output/
+*.wav
+*.mp3
+*.m4a
+*.ogg
+*.flac
+*.aac
+*.npz
+*.npy
+*.csv
+*.pkl
+*.pkl.gz
+*.zip
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
