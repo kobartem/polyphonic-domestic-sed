@@ -39,15 +39,15 @@ The engineering workflow spans five sequential stages:
 
 ## 3. Segment-Level Multi-Label Classification
 
-Using a **Binary Relevance** decomposition (15 independent binary classifiers), we conducted a three-stage optimization workflow:
+Using a **Binary Relevance** decomposition (15 independent binary classifiers) on a collector-grouped 2-way split (`train` / `test`), we conducted a three-stage optimization workflow:
 
 1. **Feature-First Selection (`960 → 448` dims):** Evaluating 15 acoustic feature subsets with Random Forest showed that the full 960-dimensional feature set reached `0.4991` Macro F1, whereas excluding dense Mel-spectrogram statistics (`448` dimensions) achieved **`0.4904`**—reducing dimensionality and training time by **>53%** with less than `0.009` F1 trade-off.
 2. **Hyperparameter Tuning (Default `0.5` Threshold):** Without threshold calibration, a two-layer **MLP `(128, 64)`** (`0.4595`) substantially outperformed **Random Forest** (`0.3159` at `max_depth=15`; `0.3250` at `max_depth=20`) and the empirical class-frequency baseline (`0.0590`), as tree posterior probabilities cluster near low class priors under severe class imbalance.
-3. **Post-Hoc Per-Class Threshold Optimization:** Grid-searching class-specific decision thresholds over `[0.15, 0.60]` boosted Random Forest from `0.3159` to **`0.4904`** and tuned MLP to **`0.4838`**.
+3. **Post-Hoc Per-Class Threshold Sensitivity:** Evaluating class-specific decision thresholds over `[0.15, 0.60]` on the held-out collector split demonstrated how prior-aware calibration boosts Random Forest from `0.3159` to **`0.4904`** (`0.4838` for MLP), motivating per-class threshold calibration in the continuous SED stage.
 
 ![Hyperparameter Tuning Curves](figures/tuning_results.png)
 
-| Model / Strategy | Feature Dims | Raw Test Macro F1 (`thresh=0.5`) | Tuned-Threshold Macro F1 |
+| Model / Strategy | Feature Dims | Raw Held-Out Macro F1 (`thresh=0.5`) | Post-Hoc Tuned Macro F1 |
 | :--- | :---: | :---: | :---: |
 | Empirical Frequency Baseline | — | `0.0590` | — |
 | Random Forest (`n_estimators=100, max_depth=15`) | 448 | `0.3159` | **`0.4904`** |
@@ -67,18 +67,18 @@ Inspecting aligned Mel-spectrograms against ground-truth and predicted timelines
 
 ## 4. Continuous Sound Event Detection & Temporal Post-Processing
 
-In the final stage, segment-level classifiers were integrated into a full continuous **Sound Event Detection** pipeline (`3,704` train recordings / `170,508` segments; `499` validation; `500` test):
+In the final stage, segment-level classifiers were integrated into a full continuous **Sound Event Detection** pipeline evaluated on a 3-way partition (`train` / `validation` / `non-hidden test` of 500 recordings):
 
-* **Probability-to-Interval Decoding:** Overlapping predictions are evaluated at whole-second boundaries, binarized using validation-tuned per-class thresholds (`0.15` for brief/frequent classes such as `light_switch` and `footsteps`, up to `0.55` for `phone_ringing`), and merged into contiguous `(filename, annotation, onset, offset)` intervals.
-* **Temporal Median Filtering:** Applying a 1D median filter (`window=3` seconds) along the temporal axis suppressed isolated single-second false-positive spikes and bridged fragmented detections on sustained events—improving `keyboard_typing` (`0.641 → 0.706`), `running_water` (`0.702 → 0.743`), `vacuum_cleaner` (`0.609 → 0.644`), and `phone_ringing` (`0.661 → 0.694`), while trading off recall on ultra-short transients such as `light_switch` (`0.495 → 0.317`).
+* **Probability-to-Interval Decoding:** Overlapping predictions are evaluated at whole-second boundaries (`0.0 s, 1.0 s, ...`), binarized using calibrated per-class thresholds, and merged into contiguous `(filename, annotation, onset, offset)` intervals.
+* **Validation-Tuned Temporal Median Filtering:** Evaluating 1D median filtering along the temporal axis on the **validation set** selected `window=3` seconds (`0.5220` Macro F1 vs. `0.5212` unsmoothed and `0.5012` at `window=5`). Applying `window=3` on the **non-hidden test set** suppressed isolated single-second false-positive spikes and bridged fragmented detections on sustained events—improving `keyboard_typing` (`0.641 → 0.706`), `running_water` (`0.702 → 0.743`), `vacuum_cleaner` (`0.609 → 0.644`), and `phone_ringing` (`0.661 → 0.694`), while trading off recall on ultra-short transients such as `light_switch` (`0.495 → 0.317`).
 
-| Pipeline Stage / Model | Validation Macro F1 | Test Macro F1 |
+| Pipeline Stage / Model | Validation Macro F1 | Non-Hidden Test Macro F1 |
 | :--- | :---: | :---: |
 | Decision-Tree SED Baseline | — | `0.3170` |
 | Binary Relevance Random Forest (Thresholded) | `0.5036` | `0.4943` |
 | Binary Relevance Random Forest (+ Median Filter, `w=3`) | — | `0.4898` |
-| Binary Relevance MLP `(128, 64)` (Thresholded) | `0.5212` | `0.5031` |
-| **Binary Relevance MLP `(128, 64)` (+ Median Filter, `w=3`)** | **`0.5220`** | **`0.5058`** |
+| Binary Relevance MLP `(128, 64)` (`lr=0.001`, Thresholded) | `0.5212` | `0.5031` |
+| **Binary Relevance MLP `(128, 64)` (`lr=0.001`, + Median Filter, `w=3`)** | **`0.5220`** | **`0.5058`** |
 
 ![MLP Before vs After Post-Processing](figures/mlp_postproc_comparison.png)
 
@@ -107,6 +107,8 @@ In the final stage, segment-level classifiers were integrated into a full contin
         ├── sed_pipeline.py                   # Continuous SED inference, median filtering & CSV export
         └── evaluate.py                       # Segment-based Macro F1 evaluation script
 ```
+
+> **Reference Execution:** Scripts in `src/` use package-relative imports from the repository root (e.g., `python -m src.classification.train_models`, `python -m src.sed.sed_pipeline`) when supplied with external feature and annotation arrays.
 
 ---
 
